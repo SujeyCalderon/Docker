@@ -1,0 +1,91 @@
+
+services:
+  # ===========================
+  # BASE DE DATOS (MySQL)
+  # ===========================
+  sujey-database:
+    image: mysql:8.0
+    container_name: sujey-mysql-db
+    environment:
+      MYSQL_ROOT_PASSWORD: "Calder12345."
+      MYSQL_DATABASE: "SujeyDB"
+      MYSQL_USER: "sujey_user"
+      MYSQL_PASSWORD: "Calder12345."
+    # Cambié el puerto del host a 3307 para evitar conflictos locales (host:3307 -> contenedor:3306)
+    ports:
+      - "3306:3306"
+    volumes:
+      # volumen nombrado para persistencia (no anónimo)
+      - sujey_mysql_data:/var/lib/mysql
+      # script de inicialización (solo lectura)
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - sujey-calderon-network
+    healthcheck:
+      # healthcheck simple; ajusta usuario/contraseña si cambias datos
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-pCalder12345."]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  # ===========================
+  # BACKEND (FastAPI) - construye desde Dockerfile
+  # ===========================
+  calderon-backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        # pasar proxy al build si tu red lo requiere (opcional)
+        - HTTP_PROXY=${HTTP_PROXY:-}
+        - HTTPS_PROXY=${HTTPS_PROXY:-}
+    container_name: calderon-api
+    environment:
+      # conexión a BD (usar el nombre del servicio dentro de la red)
+      DB_HOST: sujey-database
+      DB_PORT: "3306"
+      DB_USER: sujey_user
+      DB_PASSWORD: "Calder12345."
+      DB_NAME: SujeyDB
+    ports:
+      - "8000:8000"
+    # Mantengo depends_on; si quieres esperar al estado healthy usa condition con compatibilidad del motor
+    depends_on:
+      sujey-database:
+        condition: service_healthy
+    networks:
+      - sujey-calderon-network
+    restart: unless-stopped
+
+  # ===========================
+  # FRONTEND (Node/Express) - construye desde Dockerfile
+  # ===========================
+  sujey-frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: sujey-web
+    environment:
+      PORT: "3000"
+    ports:
+      - "3000:3000"
+    depends_on:
+      - calderon-backend
+    networks:
+      - sujey-calderon-network
+    restart: unless-stopped
+
+# ===========================
+# RED y VOLUMENES
+# ===========================
+networks:
+  sujey-calderon-network:
+    driver: bridge
+    name: sujey-calderon-network
+
+volumes:
+  sujey_mysql_data:
+    name: sujey_mysql_volume
+    driver: local
